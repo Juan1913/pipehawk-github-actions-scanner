@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: Juan1913/pipehawk-github-actions-scanner@ # v0.2.0
+      - uses: Juan1913/pipehawk-github-actions-scanner@bd2e0fcaf0826582375bb642fcfe3f730bc87dde # v0.2.0
         with:
           fail-on: high
 ```
