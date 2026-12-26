@@ -43,6 +43,9 @@ func Text(w io.Writer, found []scan.Finding, files int, color bool) {
 		if f.Note != "" {
 			fmt.Fprintf(w, "          %s\n", clean(f.Note))
 		}
+		if f.Impact != nil && len(f.Impact.Assets()) > 0 {
+			fmt.Fprintf(w, "          en juego: %s\n", clean(strings.Join(f.Impact.Assets(), ", ")))
+		}
 		fmt.Fprintln(w)
 	}
 	fmt.Fprintf(w, "Archivos revisados: %d. Hallazgos: %d (critical %d, high %d, medium %d, low %d)\n",

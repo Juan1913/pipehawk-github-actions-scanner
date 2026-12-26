@@ -20,6 +20,7 @@ type Finding struct {
 	Line     int      `json:"line"`
 	Evidence string   `json:"evidence"`
 	Note     string   `json:"note,omitempty"`
+	Impact   *Impact  `json:"impact,omitempty"`
 }
 
 var (
@@ -57,6 +58,7 @@ type scanner struct {
 	warnings  []string
 	guard     bool   // el if: actual limita quién puede dispararlo
 	note      string // contexto del próximo hallazgo
+	current   *Impact
 }
 
 // File analiza un workflow suelto, sin seguir referencias.
@@ -90,10 +92,15 @@ func (s *scanner) workflow(root *yaml.Node) {
 	jobs := get(root, "jobs")
 	s.permissions(root, jobs)
 	s.taint(get(root, "env"))
-	for _, job := range values(jobs) {
-		s.job(job)
-		if steps := get(job, "steps"); steps != nil {
-			s.artifacts(root, steps)
+	if jobs != nil && jobs.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(jobs.Content); i += 2 {
+			job := resolve(jobs.Content[i+1])
+			s.current = s.impact(jobs.Content[i].Value, root, job)
+			s.job(job)
+			if steps := get(job, "steps"); steps != nil {
+				s.artifacts(root, steps)
+			}
+			s.current = nil
 		}
 	}
 	s.walk(root, map[*yaml.Node]bool{})
@@ -137,7 +144,10 @@ func (s *scanner) add(rule string, sev Severity, line int, evidence string) {
 		return
 	}
 	s.seen[key] = true
-	s.found = append(s.found, Finding{rule, sev, s.file, line, strings.TrimSpace(evidence), note})
+	s.found = append(s.found, Finding{rule, sev, s.file, line, strings.TrimSpace(evidence), note, nil})
+	if runsForeignCode[rule] {
+		s.found[len(s.found)-1].Impact = s.current
+	}
 }
 
 func (s *scanner) permissions(root, jobs *yaml.Node) {

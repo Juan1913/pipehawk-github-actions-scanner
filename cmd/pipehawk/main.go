@@ -15,7 +15,7 @@ import (
 )
 
 // version se puede fijar al compilar con -ldflags "-X main.version=...".
-var version = "0.1.0"
+var version = "0.2.0"
 
 const usage = `pipehawk: auditor de GitHub Actions
 
@@ -25,7 +25,7 @@ const usage = `pipehawk: auditor de GitHub Actions
   pipehawk explain GHA002        explica el ataque y la corrección
 
 Opciones de scan y repo:
-  --format text|json|sarif            (por defecto text)
+  --format text|json|sarif|report     (por defecto text)
   --fail-on low|medium|high|critical|none   (por defecto high)
   --deep                              sigue también las actions de terceros
   --settings                          revisa la configuración (solo repo, requiere admin)
@@ -71,7 +71,7 @@ func run(args []string, out io.Writer) (int, error) {
 	}
 
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	format := fs.String("format", "text", "text, json o sarif")
+	format := fs.String("format", "text", "text, json, sarif o report")
 	failOn := fs.String("fail-on", "high", "severidad mínima que devuelve 1")
 	deep := fs.Bool("deep", false, "sigue las actions de terceros")
 	cfg := fs.Bool("settings", false, "revisa la configuración del repositorio")
@@ -91,7 +91,7 @@ func run(args []string, out io.Writer) (int, error) {
 	if !ok && *failOn != "none" {
 		return 2, fmt.Errorf("--fail-on no válido: %s", *failOn)
 	}
-	if *format != "text" && *format != "json" && *format != "sarif" {
+	if *format != "text" && *format != "json" && *format != "sarif" && *format != "report" {
 		return 2, fmt.Errorf("--format no válido: %s", *format)
 	}
 	if len(targets) > 1 || (cmd == "repo" && len(targets) != 1) {
@@ -147,6 +147,8 @@ func run(args []string, out io.Writer) (int, error) {
 	switch *format {
 	case "json":
 		err = report.JSON(out, found)
+	case "report":
+		err = report.Markdown(out, found, res.Scanned)
 	case "sarif":
 		err = report.SARIF(out, found, version)
 	default:

@@ -72,6 +72,7 @@ pipehawk scan ruta/al/proyecto
 pipehawk repo dueño/nombre           # un repo de GitHub, sin clonarlo
 pipehawk explain GHA002              # el ataque y la corrección
 pipehawk scan --format sarif         # también json
+pipehawk scan --format report        # informe de auditoría
 pipehawk scan --fail-on medium       # para cortar el pipeline
 pipehawk repo dueño/nombre --deep      # sigue también las actions de terceros
 pipehawk repo dueño/nombre --settings  # revisa la configuración (admin)
@@ -123,6 +124,16 @@ Para ver los hallazgos en la pestaña Security, usa `format: sarif` y súbelo co
 
 De GHA012 a GHA015 salen de la configuración del repositorio y solo aparecen con `--settings`.
 
+## Qué queda expuesto y cómo contarlo
+
+Saber que hay una inyección es la mitad. Lo otro es qué tiene ese job a mano. En los hallazgos donde código ajeno llega a ejecutarse, PipeHawk añade los secretos que usa el job, los permisos de escritura del token, si puede pedir una identidad OIDC para la nube y a qué entorno despliega. En un `pull_request` desde un fork no lista nada, porque GitHub no entrega secretos ahí.
+
+```bash
+pipehawk scan --format report > auditoria.md
+```
+
+Eso genera un informe en Markdown ordenado por gravedad, con un diagrama por hallazgo (del evento al job y a lo que está en juego) y la corrección. GitHub dibuja los diagramas directamente.
+
 ## Más allá de un archivo
 
 Muchos fallos no se ven leyendo un solo workflow, así que también:
@@ -141,17 +152,6 @@ Si un hallazgo es intencional, se silencia en esa línea o en la anterior:
 ```yaml
 - uses: alguien/action@v1 # pipehawk:ignore GHA004
 ```
-
-## Lo que no hace
-
-Prefiero que se sepa antes de confiar en él:
-
-- Sigue las actions compuestas y los workflows reutilizables, pero no analiza el código de las actions en JavaScript ni en Docker.
-- De las condiciones `if:` solo entiende las habituales (mismo repositorio, rol del autor, usuario concreto). Ante una condición que no reconoce, se queda con la severidad original.
-- Con los artefactos reconoce los patrones comunes de descarga y uso. No hace seguimiento completo de datos dentro de tus scripts.
-- La configuración del repositorio solo se puede leer si eres administrador.
-
-Que salga limpio no significa que el pipeline sea seguro.
 
 ## Desarrollo
 
