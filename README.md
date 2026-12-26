@@ -10,7 +10,7 @@ Un pipeline de CI suele tener las llaves de todo: el token del repositorio, las 
 
 ## Instalación
 
-Con Go 1.24 o superior:
+Con Go 1.25 o superior:
 
 ```bash
 go install github.com/Juan1913/pipehawk-github-actions-scanner/cmd/pipehawk@latest
