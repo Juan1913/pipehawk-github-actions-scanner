@@ -1,0 +1,15 @@
+# Ejemplo vulnerable A PROPÓSITO. No lo copies a un proyecto real.
+name: revisar-pr
+on: pull_request_target
+
+jobs:
+  build:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: un-tercero/comentar-pr@v2
+      - run: |
+          echo "Revisando: ${{ github.event.pull_request.title }}"
+          make test

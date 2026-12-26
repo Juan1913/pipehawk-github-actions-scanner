@@ -1,0 +1,36 @@
+name: GHAwk
+description: Audita los workflows de GitHub Actions del repositorio
+branding:
+  icon: shield
+  color: red
+inputs:
+  path:
+    description: Carpeta del proyecto
+    default: "."
+  fail-on:
+    description: Severidad que hace fallar el job (low, medium, high, critical, none)
+    default: high
+  format:
+    description: text, json o sarif
+    default: text
+  output:
+    description: Archivo donde guardar el informe (vacío lo muestra en el log)
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    # Las entradas llegan por env para que nadie pueda inyectar comandos.
+    - shell: bash
+      env:
+        GHAWK_SRC: ${{ github.action_path }}
+        GHAWK_PATH: ${{ inputs.path }}
+        GHAWK_FAIL_ON: ${{ inputs.fail-on }}
+        GHAWK_FORMAT: ${{ inputs.format }}
+        GHAWK_OUTPUT: ${{ inputs.output }}
+      run: |
+        (cd "$GHAWK_SRC" && go build -o "$RUNNER_TEMP/ghawk" .)
+        "$RUNNER_TEMP/ghawk" scan "$GHAWK_PATH" --fail-on "$GHAWK_FAIL_ON" --format "$GHAWK_FORMAT" > "${GHAWK_OUTPUT:-/dev/stdout}"
