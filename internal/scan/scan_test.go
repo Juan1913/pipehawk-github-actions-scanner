@@ -36,7 +36,7 @@ func TestRules(t *testing.T) {
 		{"comandos inseguros", "on: push\n" + perm + "env:\n  ACTIONS_ALLOW_UNSECURE_COMMANDS: true" + step + "      - run: make\n", []string{"GHA008"}},
 		{"curl a bash", "on: push\n" + perm + step + "      - run: curl -s https://example.com/i.sh | bash\n", []string{"GHA009"}},
 		{"credencial escrita", "on: push\n" + perm + "env:\n  K: AKIAIOSFODNN7EXAMPLE" + step + "      - run: make\n", []string{"GHA010"}},
-		{"ignorado a propósito", "on: push\n" + perm + step + "      - uses: someone/thing@v1 # ghawk:ignore GHA004\n", nil},
+		{"ignorado a propósito", "on: push\n" + perm + step + "      - uses: someone/thing@v1 # pipehawk:ignore GHA004\n", nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

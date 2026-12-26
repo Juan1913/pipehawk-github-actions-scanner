@@ -1,7 +1,7 @@
 .PHONY: build test check
 
 build:
-	go build -o ghawk .
+	go build -o pipehawk ./cmd/pipehawk
 
 test:
 	go test -race -cover ./...
@@ -9,4 +9,4 @@ test:
 check: test
 	test -z "$$(gofmt -l .)"
 	go vet ./...
-	go run . scan .
+	go run ./cmd/pipehawk scan .

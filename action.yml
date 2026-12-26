@@ -1,4 +1,4 @@
-name: GHAwk
+name: PipeHawk, auditor de GitHub Actions
 description: Audita los workflows de GitHub Actions del repositorio
 branding:
   icon: shield
@@ -26,11 +26,11 @@ runs:
     # Las entradas llegan por env para que nadie pueda inyectar comandos.
     - shell: bash
       env:
-        GHAWK_SRC: ${{ github.action_path }}
-        GHAWK_PATH: ${{ inputs.path }}
-        GHAWK_FAIL_ON: ${{ inputs.fail-on }}
-        GHAWK_FORMAT: ${{ inputs.format }}
-        GHAWK_OUTPUT: ${{ inputs.output }}
+        PIPEHAWK_SRC: ${{ github.action_path }}
+        PIPEHAWK_PATH: ${{ inputs.path }}
+        PIPEHAWK_FAIL_ON: ${{ inputs.fail-on }}
+        PIPEHAWK_FORMAT: ${{ inputs.format }}
+        PIPEHAWK_OUTPUT: ${{ inputs.output }}
       run: |
-        (cd "$GHAWK_SRC" && go build -o "$RUNNER_TEMP/ghawk" .)
-        "$RUNNER_TEMP/ghawk" scan "$GHAWK_PATH" --fail-on "$GHAWK_FAIL_ON" --format "$GHAWK_FORMAT" > "${GHAWK_OUTPUT:-/dev/stdout}"
+        (cd "$PIPEHAWK_SRC" && go build -o "$RUNNER_TEMP/pipehawk" ./cmd/pipehawk)
+        "$RUNNER_TEMP/pipehawk" scan "$PIPEHAWK_PATH" --fail-on "$PIPEHAWK_FAIL_ON" --format "$PIPEHAWK_FORMAT" > "${PIPEHAWK_OUTPUT:-/dev/stdout}"

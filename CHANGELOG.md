@@ -4,7 +4,8 @@
 
 Primera versión.
 
-- Diez reglas (GHA001 a GHA010).
+- Quince reglas (GHA001 a GHA015).
+- Análisis entre workflows, seguimiento de actions compuestas, lectura de condiciones `if:` y revisión de la configuración del repositorio.
 - Escaneo local y de repositorios de GitHub sin clonarlos.
 - Salida en texto, JSON y SARIF.
 - GitHub Action para usarlo en CI.

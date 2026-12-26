@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/Juan1913/ghawk/internal/scan"
+	"github.com/Juan1913/pipehawk-github-actions-scanner/internal/scan"
 )
 
 var colors = map[scan.Severity]string{scan.Critical: "1;41;97", scan.High: "1;31", scan.Medium: "1;33", scan.Low: "36"}
@@ -35,13 +35,20 @@ func Text(w io.Writer, found []scan.Finding, files int, color bool) {
 		count[f.Severity]++
 		r, _ := scan.Lookup(f.Rule)
 		fmt.Fprintf(w, "%s  %s  %s\n", paint(colors[f.Severity], fmt.Sprintf("%-8s", strings.ToUpper(f.Severity.String()))), f.Rule, r.Title)
-		fmt.Fprintf(w, "          %s:%d\n", clean(f.File), f.Line)
-		fmt.Fprintf(w, "          %s\n\n", paint("2", clean(f.Evidence)))
+		where := clean(f.File)
+		if f.Line > 0 {
+			where += ":" + strconv.Itoa(f.Line)
+		}
+		fmt.Fprintf(w, "          %s\n          %s\n", where, paint("2", clean(f.Evidence)))
+		if f.Note != "" {
+			fmt.Fprintf(w, "          %s\n", clean(f.Note))
+		}
+		fmt.Fprintln(w)
 	}
 	fmt.Fprintf(w, "Archivos revisados: %d. Hallazgos: %d (critical %d, high %d, medium %d, low %d)\n",
 		files, len(found), count[scan.Critical], count[scan.High], count[scan.Medium], count[scan.Low])
 	if len(found) > 0 {
-		fmt.Fprintln(w, "Detalle de una regla: ghawk explain "+found[0].Rule)
+		fmt.Fprintln(w, "Detalle de una regla: pipehawk explain "+found[0].Rule)
 	}
 }
 
@@ -76,15 +83,19 @@ func SARIF(w io.Writer, found []scan.Finding, version string) error {
 	results := []m{}
 	for _, f := range found {
 		r, _ := scan.Lookup(f.Rule)
+		uri, line := f.File, f.Line
+		if line == 0 { // configuración del repo: SARIF exige un archivo
+			uri, line = ".github", 1
+		}
 		results = append(results, m{
 			"ruleId": f.Rule, "level": levels[f.Severity],
-			"message": m{"text": r.Title + ": " + f.Evidence},
+			"message": m{"text": strings.TrimSuffix(r.Title+": "+f.Evidence+" ("+f.Note+")", " ()")},
 			"locations": []m{{"physicalLocation": m{
-				"artifactLocation": m{"uri": f.File}, "region": m{"startLine": f.Line}}}},
+				"artifactLocation": m{"uri": uri}, "region": m{"startLine": line}}}},
 		})
 	}
 	return json.NewEncoder(w).Encode(m{
 		"$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
-		"runs": []m{{"tool": m{"driver": m{"name": "ghawk", "version": version, "rules": rules}}, "results": results}},
+		"runs": []m{{"tool": m{"driver": m{"name": "pipehawk", "version": version, "rules": rules}}, "results": results}},
 	})
 }

@@ -21,12 +21,12 @@ jobs:
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
       - run: go test -race -cover ./...
-      # ghawk se revisa a sí mismo y publica el resultado en la pestaña Security.
+      # pipehawk se revisa a sí mismo y publica el resultado en la pestaña Security.
       - uses: ./
         with:
           format: sarif
-          output: ghawk.sarif
+          output: pipehawk.sarif
       - uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
         if: github.event_name == 'push'
         with:
-          sarif_file: ghawk.sarif
+          sarif_file: pipehawk.sarif

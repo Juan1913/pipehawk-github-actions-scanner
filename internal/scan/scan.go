@@ -19,6 +19,7 @@ type Finding struct {
 	File     string   `json:"file"`
 	Line     int      `json:"line"`
 	Evidence string   `json:"evidence"`
+	Note     string   `json:"note,omitempty"`
 }
 
 var (
@@ -39,7 +40,7 @@ var (
 	pipeRe    = regexp.MustCompile(`(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(ba|z)?sh\b`)
 	shaRe     = regexp.MustCompile(`@[0-9a-f]{40}$|@sha256:[0-9a-f]{64}$`)
 	credRe    = regexp.MustCompile(`gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----`)
-	ignoreRe  = regexp.MustCompile(`#\s*ghawk:ignore\s+([A-Z0-9, ]+)`)
+	ignoreRe  = regexp.MustCompile(`#\s*pipehawk:ignore\s+([A-Z0-9, ]+)`)
 )
 
 type scanner struct {
@@ -49,28 +50,56 @@ type scanner struct {
 	found    []Finding
 	seen     map[string]bool
 	tainted  map[string]bool // variables de env con datos externos
+
+	resolve   Resolver
+	producers map[string]bool
+	inputs    map[string]bool // entradas contaminadas de la action que se sigue
+	warnings  []string
+	guard     bool   // el if: actual limita quién puede dispararlo
+	note      string // contexto del próximo hallazgo
 }
 
-// File analiza el contenido de un workflow. name solo se usa en el informe.
+// File analiza un workflow suelto, sin seguir referencias.
 func File(name string, data []byte) ([]Finding, error) {
+	root, err := parse(name, data)
+	if err != nil {
+		return nil, err
+	}
+	s := newScanner(name, data)
+	s.workflow(root)
+	return s.done(), nil
+}
+
+func parse(name string, data []byte) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return nil, fmt.Errorf("%s: no parece un workflow", name)
+		return nil, fmt.Errorf("%s: no parece un workflow ni una action", name)
 	}
-	root := doc.Content[0]
-	s := &scanner{file: name, lines: strings.Split(string(data), "\n"), seen: map[string]bool{}, tainted: map[string]bool{}}
-	s.triggers = triggers(get(root, "on"))
+	return doc.Content[0], nil
+}
 
+func newScanner(name string, data []byte) *scanner {
+	return &scanner{file: name, lines: strings.Split(string(data), "\n"), seen: map[string]bool{}, tainted: map[string]bool{}}
+}
+
+func (s *scanner) workflow(root *yaml.Node) {
+	s.triggers = triggers(get(root, "on"))
 	jobs := get(root, "jobs")
 	s.permissions(root, jobs)
 	s.taint(get(root, "env"))
 	for _, job := range values(jobs) {
 		s.job(job)
+		if steps := get(job, "steps"); steps != nil {
+			s.artifacts(root, steps)
+		}
 	}
 	s.walk(root, map[*yaml.Node]bool{})
+}
+
+func (s *scanner) done() []Finding {
 	for i, l := range s.lines {
 		if m := credRe.FindString(l); m != "" {
 			// Nunca se copia la credencial completa al informe.
@@ -78,7 +107,7 @@ func File(name string, data []byte) ([]Finding, error) {
 		}
 	}
 	sort.SliceStable(s.found, func(i, j int) bool { return s.found[i].Line < s.found[j].Line })
-	return s.found, nil
+	return s.found
 }
 
 func (s *scanner) on(events ...string) bool {
@@ -98,12 +127,17 @@ func (s *scanner) add(rule string, sev Severity, line int, evidence string) {
 			}
 		}
 	}
-	key := fmt.Sprintf("%s:%d:%s", rule, line, evidence)
+	note := s.note
+	if s.guard && (rule == "GHA001" || rule == "GHA002" || rule == "GHA006") && sev > Medium {
+		sev = Medium
+		note = strings.TrimPrefix(note+"; un if: limita quién lo dispara", "; ")
+	}
+	key := fmt.Sprintf("%s:%d:%s:%s", rule, line, evidence, note)
 	if s.seen[key] {
 		return
 	}
 	s.seen[key] = true
-	s.found = append(s.found, Finding{rule, sev, s.file, line, strings.TrimSpace(evidence)})
+	s.found = append(s.found, Finding{rule, sev, s.file, line, strings.TrimSpace(evidence), note})
 }
 
 func (s *scanner) permissions(root, jobs *yaml.Node) {
@@ -126,6 +160,10 @@ func (s *scanner) permissions(root, jobs *yaml.Node) {
 }
 
 func (s *scanner) job(job *yaml.Node) {
+	cond := get(job, "if")
+	jobGuard := cond != nil && guarded(cond.Value)
+	s.guard = jobGuard
+	defer func() { s.guard = false }()
 	if r := get(job, "runs-on"); r != nil && s.on("pull_request", "pull_request_target") {
 		for _, n := range flatten(r) {
 			if n.Value == "self-hosted" {
@@ -137,6 +175,9 @@ func (s *scanner) job(job *yaml.Node) {
 		s.add("GHA005", Medium, sec.Line, "secrets: inherit")
 	}
 	s.uses(get(job, "uses"))
+	if u := get(job, "uses"); u != nil {
+		s.follow(u.Value, get(job, "with"), u.Line, 1, map[string]bool{})
+	}
 
 	steps := get(job, "steps")
 	if steps == nil {
@@ -150,9 +191,14 @@ func (s *scanner) job(job *yaml.Node) {
 	for _, step := range steps.Content {
 		s.tainted = maps.Clone(inherited)
 		s.taint(get(step, "env"))
+		cond := get(step, "if")
+		s.guard = jobGuard || (cond != nil && guarded(cond.Value))
 		use := get(step, "uses")
 		s.uses(use)
 		with := get(step, "with")
+		if use != nil {
+			s.follow(use.Value, with, use.Line, 1, map[string]bool{})
+		}
 		if risky && use != nil && strings.HasPrefix(use.Value, "actions/checkout@") {
 			for _, key := range []string{"ref", "repository"} {
 				if v := get(with, key); v != nil && headRefRe.MatchString(v.Value) {
@@ -179,23 +225,29 @@ func (s *scanner) uses(n *yaml.Node) {
 	if n == nil {
 		return
 	}
-	v := n.Value
-	if strings.HasPrefix(v, "./") || strings.HasPrefix(v, "actions/") || strings.HasPrefix(v, "github/") || shaRe.MatchString(v) {
-		return
+	if unpinned(n.Value) {
+		s.add("GHA004", Medium, n.Line, "uses: "+n.Value)
 	}
-	s.add("GHA004", Medium, n.Line, "uses: "+v)
+}
+
+func unpinned(v string) bool {
+	return !strings.HasPrefix(v, "./") && !strings.HasPrefix(v, "actions/") && !strings.HasPrefix(v, "github/") && !shaRe.MatchString(v)
+}
+
+func (s *scanner) severity() Severity {
+	switch {
+	case s.privileged():
+		return Critical
+	case !s.on("workflow_call", "workflow_dispatch"):
+		// pull_request desde un fork y push tienen menos alcance para el atacante.
+		return Medium
+	}
+	return High
 }
 
 // script busca datos externos interpolados dentro de código.
 func (s *scanner) script(n *yaml.Node) {
-	sev := High
-	switch {
-	case s.privileged():
-		sev = Critical
-	case !s.on("workflow_call", "workflow_dispatch"):
-		// pull_request desde un fork y push tienen menos alcance para el atacante.
-		sev = Medium
-	}
+	sev := s.severity()
 	for _, m := range exprRe.FindAllStringSubmatchIndex(n.Value, -1) {
 		expr := n.Value[m[2]:m[3]]
 		if untrustedRe.MatchString(expr) || s.usesTainted(expr) {

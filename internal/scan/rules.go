@@ -62,6 +62,21 @@ var Rules = []Rule{
 	{"GHA010", "Credencial escrita en el workflow",
 		"Cualquiera que lea el repositorio o su historial puede usar la credencial.",
 		"Revócala ya, guárdala en GitHub Secrets y limpia el historial."},
+	{"GHA011", "Artefacto de un PR usado en un workflow privilegiado",
+		"El atacante mete su contenido en el artefacto desde un PR. El workflow_run, que sí tiene secretos, lo descarga y lo ejecuta o lo carga en el entorno.",
+		"Trata el artefacto como entrada hostil: descárgalo en una carpeta temporal, valida su contenido y no lo ejecutes ni lo vuelques en GITHUB_ENV."},
+	{"GHA012", "El token escribe por defecto",
+		"Todo workflow sin bloque permissions recibe un GITHUB_TOKEN con escritura.",
+		"Settings, Actions, General, Workflow permissions: elige solo lectura."},
+	{"GHA013", "Actions puede aprobar pull requests",
+		"Un workflow comprometido aprueba su propio PR y se salta la revisión obligatoria.",
+		"Desactiva \"Allow GitHub Actions to create and approve pull requests\"."},
+	{"GHA014", "Aprobación de forks demasiado laxa",
+		"Cualquier cuenta con algo de antigüedad ejecuta workflows desde un fork sin que nadie lo apruebe.",
+		"Exige aprobación a todos los colaboradores externos."},
+	{"GHA015", "Cualquier action permitida y sin exigir SHA",
+		"Nada impide que un cambio futuro añada una action maliciosa o mutable.",
+		"Limita las actions permitidas o activa la exigencia de SHA completo."},
 }
 
 // Lookup busca una regla por su identificador.

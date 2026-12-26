@@ -1,4 +1,4 @@
-// ghawk audita workflows de GitHub Actions desde la óptica de un atacante.
+// pipehawk audita workflows de GitHub Actions desde la óptica de un atacante.
 package main
 
 import (
@@ -6,29 +6,29 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
-	"github.com/Juan1913/ghawk/internal/report"
-	"github.com/Juan1913/ghawk/internal/scan"
+	"github.com/Juan1913/pipehawk-github-actions-scanner/internal/report"
+	"github.com/Juan1913/pipehawk-github-actions-scanner/internal/scan"
 )
 
 // version se puede fijar al compilar con -ldflags "-X main.version=...".
 var version = "0.1.0"
 
-const usage = `ghawk: auditor de GitHub Actions
+const usage = `pipehawk: auditor de GitHub Actions
 
-  ghawk scan [ruta]           revisa un proyecto local (por defecto, el actual)
-  ghawk repo dueño/nombre     revisa un repositorio de GitHub sin clonarlo
-  ghawk rules                 lista las reglas
-  ghawk explain GHA002        explica el ataque y la corrección
+  pipehawk scan [ruta]           revisa un proyecto local (por defecto, el actual)
+  pipehawk repo dueño/nombre     revisa un repositorio de GitHub sin clonarlo
+  pipehawk rules                 lista las reglas
+  pipehawk explain GHA002        explica el ataque y la corrección
 
 Opciones de scan y repo:
   --format text|json|sarif            (por defecto text)
   --fail-on low|medium|high|critical|none   (por defecto high)
+  --deep                              sigue también las actions de terceros
+  --settings                          revisa la configuración (solo repo, requiere admin)
 
 Código de salida: 0 sin hallazgos graves, 1 con hallazgos, 2 si hubo un error.
 `
@@ -36,7 +36,7 @@ Código de salida: 0 sin hallazgos graves, 1 con hallazgos, 2 si hubo un error.
 func main() {
 	code, err := run(os.Args[1:], os.Stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "ghawk:", err)
+		fmt.Fprintln(os.Stderr, "pipehawk:", err)
 	}
 	os.Exit(code)
 }
@@ -60,7 +60,7 @@ func run(args []string, out io.Writer) (int, error) {
 				return 0, nil
 			}
 		}
-		return 2, errors.New("regla desconocida, mira: ghawk rules")
+		return 2, errors.New("regla desconocida, mira: pipehawk rules")
 	case "version":
 		fmt.Fprintln(out, version)
 		return 0, nil
@@ -73,6 +73,8 @@ func run(args []string, out io.Writer) (int, error) {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	format := fs.String("format", "text", "text, json o sarif")
 	failOn := fs.String("fail-on", "high", "severidad mínima que devuelve 1")
+	deep := fs.Bool("deep", false, "sigue las actions de terceros")
+	cfg := fs.Bool("settings", false, "revisa la configuración del repositorio")
 	var targets []string
 	// Permite poner las opciones antes o después de la ruta.
 	for {
@@ -96,6 +98,10 @@ func run(args []string, out io.Writer) (int, error) {
 		return 2, errors.New("indica un solo objetivo")
 	}
 
+	if *cfg && cmd != "repo" {
+		return 2, errors.New("--settings solo funciona con: pipehawk repo dueño/nombre")
+	}
+
 	var files map[string][]byte
 	var err error
 	if cmd == "repo" {
@@ -110,15 +116,32 @@ func run(args []string, out io.Writer) (int, error) {
 		return 2, errors.New("no encontré workflows que revisar")
 	}
 
-	var found []scan.Finding
-	var failures []error
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		f, err := scan.File(name, files[name])
+	var root string
+	if cmd == "scan" {
+		root = projectRoot(append(targets, ".")[0])
+	}
+	res := scan.Project(files, func(ref string) ([]byte, error) {
+		isLocal := strings.HasPrefix(ref, "./")
+		switch {
+		case cmd == "scan" && isLocal:
+			return readLocal(root, ref)
+		case isLocal:
+			return action(targets[0], ref)
+		case *deep:
+			return action("", ref)
+		}
+		return nil, nil
+	})
+	found, failures := res.Findings, res.Errors
+	for _, w := range res.Warnings {
+		fmt.Fprintln(os.Stderr, "pipehawk: no pude seguir", w)
+	}
+	if *cfg {
+		c, err := settings(targets[0])
 		if err != nil {
 			failures = append(failures, err)
-			continue
 		}
-		found = append(found, f...)
+		found = append(found, c.Check(targets[0])...)
 	}
 
 	switch *format {
@@ -127,7 +150,7 @@ func run(args []string, out io.Writer) (int, error) {
 	case "sarif":
 		err = report.SARIF(out, found, version)
 	default:
-		report.Text(out, found, len(files)-len(failures), isTerminal(out))
+		report.Text(out, found, res.Scanned, isTerminal(out))
 	}
 	// Un archivo que no se pudo leer no debe pasar como limpio.
 	if err = errors.Join(append(failures, err)...); err != nil {
@@ -177,6 +200,34 @@ func local(path string) (map[string][]byte, error) {
 		files[displayName(p)] = data
 	}
 	return files, nil
+}
+
+// projectRoot localiza la carpeta que contiene .github.
+func projectRoot(target string) string {
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		return target
+	}
+	if i := strings.LastIndex(filepath.ToSlash(abs)+"/", "/.github/"); i >= 0 {
+		return abs[:i]
+	}
+	return abs
+}
+
+// readLocal lee una action o workflow del propio proyecto, sin salirse de él.
+func readLocal(root, ref string) ([]byte, error) {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	var data []byte
+	for _, file := range candidates(strings.TrimPrefix(ref, "./")) {
+		if data, err = dir.ReadFile(file); err == nil {
+			return data, nil
+		}
+	}
+	return nil, err
 }
 
 // displayName deja la ruta relativa a la raíz del proyecto, que es lo que

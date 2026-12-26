@@ -1,26 +1,28 @@
-# GHAwk
+# PipeHawk (auditor de seguridad para GitHub Actions)
 
-[![ci](https://github.com/Juan1913/ghawk/actions/workflows/ci.yml/badge.svg)](https://github.com/Juan1913/ghawk/actions/workflows/ci.yml)
+**Encuentra por dónde entraría un atacante a tu pipeline de GitHub Actions.**
+
+[![ci](https://github.com/Juan1913/pipehawk-github-actions-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/Juan1913/pipehawk-github-actions-scanner/actions/workflows/ci.yml)
 
 Audito workflows de GitHub Actions buscando los errores que un atacante aprovecharía para ejecutar código en tu pipeline o llevarse tus secretos.
 
-Un pipeline de CI suele tener las llaves de todo: el token del repositorio, las credenciales de la nube, el registro de paquetes. Y muchas veces basta con abrir un pull request para llegar ahí. GHAwk lee los archivos YAML, señala la línea exacta y explica cómo se abusaría y cómo se arregla. No ejecuta nada ni clona repositorios.
+Un pipeline de CI suele tener las llaves de todo: el token del repositorio, las credenciales de la nube, el registro de paquetes. Y muchas veces basta con abrir un pull request para llegar ahí. PipeHawk lee los archivos YAML, señala la línea exacta y explica cómo se abusaría y cómo se arregla. No ejecuta nada ni clona repositorios.
 
 ## Instalación
 
 Con Go 1.24 o superior:
 
 ```bash
-go install github.com/Juan1913/ghawk@latest
+go install github.com/Juan1913/pipehawk-github-actions-scanner/cmd/pipehawk@latest
 ```
 
 ## Probarlo en un minuto
 
 ```bash
-git clone https://github.com/Juan1913/ghawk.git
-cd ghawk
-go build -o ghawk .
-./ghawk scan examples/vulnerable
+git clone https://github.com/Juan1913/pipehawk-github-actions-scanner.git
+cd pipehawk-github-actions-scanner
+go build -o pipehawk ./cmd/pipehawk
+./pipehawk scan examples/vulnerable
 ```
 
 Salida sobre el workflow vulnerable de ejemplo:
@@ -65,12 +67,14 @@ Además, el título del PR se pega directamente en el script, así que ni siquie
 ## Uso
 
 ```bash
-ghawk scan                        # el proyecto actual
-ghawk scan ruta/al/proyecto
-ghawk repo dueño/nombre           # un repo de GitHub, sin clonarlo
-ghawk explain GHA002              # el ataque y la corrección
-ghawk scan --format sarif         # también json
-ghawk scan --fail-on medium       # para cortar el pipeline
+pipehawk scan                        # el proyecto actual
+pipehawk scan ruta/al/proyecto
+pipehawk repo dueño/nombre           # un repo de GitHub, sin clonarlo
+pipehawk explain GHA002              # el ataque y la corrección
+pipehawk scan --format sarif         # también json
+pipehawk scan --fail-on medium       # para cortar el pipeline
+pipehawk repo dueño/nombre --deep      # sigue también las actions de terceros
+pipehawk repo dueño/nombre --settings  # revisa la configuración (admin)
 ```
 
 Devuelve 0 si no hay nada grave, 1 si hay hallazgos desde el nivel que indiques (por defecto `high`) y 2 si algo falló. Un archivo que no se puede leer cuenta como error, para que no pase por limpio.
@@ -79,18 +83,18 @@ Para repositorios privados, o si GitHub te limita las peticiones, define `GITHUB
 
 ## En tu pipeline
 
-GHAwk también funciona como Action. Fíjala por SHA, que es justo lo que pide la regla GHA004:
+PipeHawk también funciona como Action. Fíjala por SHA, que es justo lo que pide la regla GHA004:
 
 ```yaml
 permissions:
   contents: read
 
 jobs:
-  ghawk:
+  pipehawk:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: Juan1913/ghawk@SHA_DEL_COMMIT # v0.1.0
+      - uses: Juan1913/pipehawk-github-actions-scanner@SHA_DEL_COMMIT # v0.1.0
         with:
           fail-on: high
 ```
@@ -111,6 +115,22 @@ Para ver los hallazgos en la pestaña Security, usa `format: sarif` y súbelo co
 | GHA008 | Comandos inseguros del runner habilitados | high |
 | GHA009 | `curl` o `wget` directo a una shell | low |
 | GHA010 | Credenciales escritas en el archivo | critical |
+| GHA011 | Artefacto de un PR usado en un workflow privilegiado | medium o critical |
+| GHA012 | El token escribe por defecto | high |
+| GHA013 | Actions puede aprobar pull requests | high |
+| GHA014 | Aprobación de forks demasiado laxa | medium |
+| GHA015 | Cualquier action permitida y sin exigir SHA | low |
+
+De GHA012 a GHA015 salen de la configuración del repositorio y solo aparecen con `--settings`.
+
+## Más allá de un archivo
+
+Muchos fallos no se ven leyendo un solo workflow, así que también:
+
+- **Cruza workflows.** Si un `pull_request` sube un artefacto y un `workflow_run` con secretos lo ejecuta, lo marca.
+- **Entra en las actions compuestas.** Un título de issue que pasas en `with:` y que la action pega en un script se detecta en la línea donde la llamas. Con `--deep` también sigue las de terceros.
+- **Tiene en cuenta los `if:`.** Si el job solo corre para miembros del repositorio, el hallazgo baja a `medium` en lugar de desaparecer.
+- **Revisa la configuración.** Con `--settings` mira los permisos por defecto del token y la aprobación de forks.
 
 GHA002 también sigue el caso en que el dato pasa por `env` y luego se usa como `${{ env.TITLE }}`, que se interpola igual que el original.
 
@@ -119,24 +139,24 @@ La severidad de la inyección cambia según quién puede disparar el workflow. N
 Si un hallazgo es intencional, se silencia en esa línea o en la anterior:
 
 ```yaml
-- uses: alguien/action@v1 # ghawk:ignore GHA004
+- uses: alguien/action@v1 # pipehawk:ignore GHA004
 ```
 
 ## Lo que no hace
 
 Prefiero que se sepa antes de confiar en él:
 
-- Analiza cada workflow por separado. No sigue el rastro entre un `pull_request` que sube un artefacto y un `workflow_run` que lo consume.
-- No entra en las actions que usas, solo mira cómo las llamas.
-- No evalúa las condiciones `if:`. Si proteges un job comprobando el autor, igual te lo va a marcar.
-- No ve la configuración del repositorio, como los permisos por defecto del token o las reglas de aprobación para forks.
+- Sigue las actions compuestas y los workflows reutilizables, pero no analiza el código de las actions en JavaScript ni en Docker.
+- De las condiciones `if:` solo entiende las habituales (mismo repositorio, rol del autor, usuario concreto). Ante una condición que no reconoce, se queda con la severidad original.
+- Con los artefactos reconoce los patrones comunes de descarga y uso. No hace seguimiento completo de datos dentro de tus scripts.
+- La configuración del repositorio solo se puede leer si eres administrador.
 
 Que salga limpio no significa que el pipeline sea seguro.
 
 ## Desarrollo
 
 ```bash
-make check   # pruebas, formato, vet y GHAwk sobre sí mismo
+make check   # pruebas, formato, vet y PipeHawk sobre sí mismo
 ```
 
 Las reglas están en `internal/scan`. Cada una tiene al menos un caso que la dispara, y el lector de YAML tiene además una prueba de fuzzing. Los cambios quedan en el [CHANGELOG](CHANGELOG.md) y los fallos de seguridad se reportan como dice [SECURITY.md](SECURITY.md).
