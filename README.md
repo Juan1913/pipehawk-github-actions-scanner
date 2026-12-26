@@ -2,9 +2,7 @@
 
 [![ci](https://github.com/Juan1913/pipehawk-github-actions-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/Juan1913/pipehawk-github-actions-scanner/actions/workflows/ci.yml)
 
-El pipeline de un proyecto suele tener las llaves de todo: el token del repo, las credenciales de la nube, el permiso para publicar. Y a veces basta un pull request para llegar ahí.
-
-Hice PipeHawk para encontrar esos huecos. Lee los workflows, te dice en qué línea está el problema, qué se podría llevar alguien por ese camino y cómo arreglarlo. No ejecuta nada de lo que analiza.
+PipeHawk revisa los workflows de GitHub Actions y encuentra los huecos por donde alguien podría ejecutar código o llevarse tus secretos. Te dice en qué línea está el problema, qué queda expuesto y cómo arreglarlo. No ejecuta nada de lo que analiza.
 
 ## Instalarlo
 
