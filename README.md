@@ -94,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: Juan1913/pipehawk-github-actions-scanner@SHA_DEL_COMMIT # v0.1.0
+      - uses: Juan1913/pipehawk-github-actions-scanner@3d0ea529b8f29a151cb43f6d53f121904382f851 # v0.1.0
         with:
           fail-on: high
 ```
